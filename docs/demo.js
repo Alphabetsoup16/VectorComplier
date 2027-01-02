@@ -151,8 +151,8 @@ try {
 
 const [direct, python] = results;
 const metrics = [
-  ["accuracy", " / 136", (direct[2] - python[2]) + " more tasks", "Programs passing every supplied test. Higher is better."],
-  ["time", " ms", Math.round(100 * (1 - direct[3] / python[3])) + "% less time", "Median time to generate a program and test it."],
+  ["accuracy", " / 136", "Tasks solved", "Programs passing every supplied test. Higher is better."],
+  ["time", " ms", "Build and test time", "Median per task on the paired Qwen3-4B benchmark."],
   ["tokens", "", "Zero text tokens", "Average generated text tokens per task. The execution head still selects instructions."]
 ];
 function chart(index, animate = false) {

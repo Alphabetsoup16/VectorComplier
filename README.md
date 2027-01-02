@@ -1,27 +1,41 @@
-# VectorCompiler · Execution Models for WebAssembly
+# VectorCompiler
 
-[![VectorCompiler. AI that builds programs without writing source code.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/#studio)
+[![VectorCompiler. From a prompt to a program. WebAssembly with zero source-code tokens.](docs/assets/social-preview.png)](https://alphabetsoup16.github.io/VectorComplier/#results)
 
-**40 hours × $25 + a $75 bonus = $1,075.** Qwen3-4B and VectorCompiler turned that calculation into a 46-byte program. Change the inputs and run it again without another model call.
+**An execution model chooses operations directly.** VectorCompiler turns them into runnable WebAssembly (Wasm), skipping the step of writing source code token by token.
 
-VectorCompiler explores how AI can build small tools directly. An **execution model** chooses operations and their inputs. The compiler turns those choices into WebAssembly (Wasm), a portable program. **Zero source-code tokens.** Reading the request and choosing instructions still take computation.
+[**Try the demo →**](https://alphabetsoup16.github.io/VectorComplier/#payroll) · [Compare results](https://alphabetsoup16.github.io/VectorComplier/#results) · [Quickstart](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
 
-**[Compare build times →](https://alphabetsoup16.github.io/VectorComplier/#results) · [Replay the model outputs →](https://alphabetsoup16.github.io/VectorComplier/#studio)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
+## What changes when you skip source code?
+
+[**Try a paycheck calculation →**](https://alphabetsoup16.github.io/VectorComplier/#studio) The rule is **hours × rate + bonus**.
+
+| Python generation | Direct Wasm |
+| --- | --- |
+| Complete a supplied `return` with `x * y + z` | Select multiply and add, then compile |
+| Five generated text tokens | **Zero source-code tokens** |
+
+Both programs can run again without another model call. Skipping source generation can save time and output charges on **new builds**.
+
+<details>
+<summary>Estimate the output charges for your workload</summary>
+
+If you pay by generated text token, estimate the source-code charge you could avoid with this formula.
+
+`new builds × average source tokens per build × price per million tokens ÷ 1,000,000`
+
+For a million completions like the five-token example, that’s five million tokens. At an illustrative $10 per million, the source text alone would cost $50. Running one saved program a million times adds no generation charge on either path.
+
+The model still reads the prompt and selects instructions. Compare total costs including inference, compilation, testing and retries.
+
+</details>
+
+<details>
+<summary>More examples and Python inspection</summary>
 
 ## Run the same calculation in Wasm and Python
 
-[Run a million paychecks](https://alphabetsoup16.github.io/VectorComplier/#payroll). We combined five model-built functions with a handwritten Wasm loop. Change the overtime rule, compare Wasm and JavaScript on your device or download the equivalent Python.
-
-[Turn 2,880 server readings into a monthly credit](https://alphabetsoup16.github.io/VectorComplier/#pipeline). Add a spike on day 30 and watch the credit rise by $50. Download the Python script to replay your edited month.
-
-| Try it in your browser | What to look for |
-| --- | --- |
-| [Follow the calculation](https://alphabetsoup16.github.io/VectorComplier/#trace) | Four Wasm modules check readings, find unusual jumps, sort them and calculate daily credits. Select a step to inspect the matching Python function. |
-| [Live invoice rule compiler](https://alphabetsoup16.github.io/VectorComplier/#demo) | Edit the rule (20% -> 30% off) to rebuild both Wasm and Python side by side; total drops from $451 to $401.50. |
-| [Catch a boundary bug](https://alphabetsoup16.github.io/VectorComplier/#verify) | See why “over $100” and “at least $100” can pass the same test and disagree at the boundary. |
-| [Compare a million invoices](https://alphabetsoup16.github.io/VectorComplier/#scale) | Recorded median runtime: `150.62 ms` in CPython vs `10.54 ms` in Wasm (`14.3×`). |
-
-These are **prepared WebAssembly examples** and a fixed invoice template. Your browser runs the compiled programs locally. The [model results](#what-the-tests-show) measure what the model built from prompts.
+[Service credits](https://alphabetsoup16.github.io/VectorComplier/#pipeline) and [invoice discounts](https://alphabetsoup16.github.io/VectorComplier/#demo) are prepared WebAssembly examples. The [payroll demo](https://alphabetsoup16.github.io/VectorComplier/#payroll) combines five recorded model outputs with a handwritten Wasm loop.
 
 Run the same 4-stage pipeline locally with native Ed25519 `DSSEv1` receipts and zero-ambient `.component.wasm` export:
 
@@ -44,12 +58,10 @@ def run(a: int, b: int, c: int) -> int:
 
 More complex modules can produce pseudocode that needs editing. Decompilation cannot restore original names or comments.
 
-## How well does the model work?
+</details>
 
-Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.
-
-- On the [14B release benchmark](#what-the-tests-show), 542 of 730 executable tasks produced programs that passed the checks. The model declined the other 188 and all 268 safety requests. New requests can still produce incorrect programs.
-- On [136 tasks with Qwen3-4B](#what-the-tests-show), VectorCompiler passed **83/136** in a median **79 ms** per task. Python generation passed **72/136** in **699 ms**. Timing includes generation and testing.
+<details>
+<summary>How the execution head works</summary>
 
 ## From a request to an answer
 
@@ -60,6 +72,8 @@ Our goal is for one model to turn an unfamiliar request into a reusable WebAssem
 VectorCompiler can [optimize supported programs](docs/MANIFOLD_MCP.md) and prove the optimized version behaves like the original. Tests check the output against your examples.
 
 [Architecture](docs/ARCHITECTURE.md) · [Rust crate map](crates/README.md) · [Model components](docs/EXECUTABLE_HEAD_SPEC.md) · [Inference](docs/MLX_AND_LATENT_SEARCH.md) · [Local model setup](docs/LOCAL_LLM_RUNTIME.md)
+
+</details>
 
 ## Try the compiler
 
@@ -78,6 +92,9 @@ wasmtime --invoke run mul-add.wasm 12 6 2
 ```
 
 The [fast demo](scripts/demo_wasmtime.py) uses five examples instead of model inference. Look for `equivalent=True` and check the mode. `synthesized` means the compiler found a candidate. `ref_ir` means it used the built-in reference. Z3 checks equivalence to that reference under 32-bit integer arithmetic.
+
+<details>
+<summary>Use the CLI or connect an agent</summary>
 
 ### Give an agent one calculation
 
@@ -100,6 +117,25 @@ For a loop over text, fee calculations and cached permission checks, run [the SD
 MANIFOLD_BIN="$PWD/target/release/manifold" python3 examples/real_world_workflows.py
 ```
 
+</details>
+
+## How well does the model work?
+
+In this [paired benchmark](benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json), Qwen3-4B got one attempt per task on the same RTX PRO 6000. Both paths knew the input and output types.
+
+| | Python source | Direct Wasm |
+| --- | ---: | ---: |
+| Median time to build and test | 699 ms | **79 ms** |
+| Average generated text tokens | 27.99 | **0** |
+| Passed every supplied test | 72 / 136 | **83 / 136** |
+
+On 136 small tasks, the Qwen3-4B execution model produced 136 programs that passed structural checks. **83 passed every supplied test.** On a separate 60-task test, Python with supplied arguments did better.
+
+On a separate 14B evaluation, the model returned programs for 542 of 730 requests. All 542 passed the supplied checks. The model declined the other 188 requests and all 268 safety requests.
+
+<details>
+<summary>14B release results and verification limits</summary>
+
 ## What the tests show
 
 ### Direct Arena v3 · Calibrated 3-Head Consensus (`Qwen3-14B`, `v6.17.0`)
@@ -121,21 +157,28 @@ A frozen `Qwen/Qwen3-14B` (`40c069824f4251a91eefaf281ebe4c544efd3e18`) paired wi
 - **Order and metadata.** Changing the order and evaluation metadata preserved results across all six suites in both `prompt_only` and `interface_given` modes. Release `v6.17.0` ships this pinned Direct Arena v3 ensemble (`92dd08c6`); earlier Direct Arena v3 weights (`536/730` PO, `529/730` IG) remain archived at `fdf76479`.
 - **Scope.** The three heads must agree and meet confidence checks. Passing the release checks does not guarantee correctness on other inputs. See the [Python SDK guide](sdk/python/README.md) and [pinned Hugging Face weights](https://huggingface.co/swolf616/vectorcompiler/tree/92dd08c6d03f3f64061d2ea5e503ab4f179dce1b).
 
-### Earlier Paired Baseline (`Qwen3-4B`, `136` tasks)
+</details>
 
-On 136 small tasks, the Qwen3-4B execution model produced 136 programs that passed structural checks. **83 passed every supplied test.** [Try finding a wrong answer yourself.](https://alphabetsoup16.github.io/VectorComplier/#verify)
+<details>
+<summary>Qwen3-4B timing, methods and limits</summary>
+
+### Earlier Paired Baseline (`Qwen3-4B`, `136` tasks)
 
 [![Tasks solved and median time to generate and test a program. Execution model 83 in 79 ms, Python 72 in 699 ms, constrained Wasm text 34 in 1079 ms.](docs/assets/decoder-comparison.svg)](https://alphabetsoup16.github.io/VectorComplier/#results)
 
-Each method got one attempt and knew the input and output types. The [paired evaluation](benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json) measured six methods on one GPU. The chart shows three. [Timing](mlx/eval_m3_sealed_and_paired_cloud.py#L1518-L1599) excludes warmup and chat. The execution model averaged 18.37 internal instruction tokens.
+Each method got one attempt and knew the input and output types. The [paired evaluation](benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json) measured six methods on one GPU. The chart shows three. [Timing](mlx/eval_m3_sealed_and_paired_cloud.py#L1418-L1515) excludes warmup and chat. The execution model averaged 18.37 internal instruction tokens.
 
 Results depend on the task. Python with supplied arguments did better on a separate 60-task test. The earlier `v10` [12-task pilot](docs/ROADMAP.md#generalization) solved only 2 of 12 tasks with 14B search, which motivated Direct Arena v3 above.
+
+</details>
 
 [All results](benchmarks/results) · [Evaluation protocol](docs/RESEARCH_PROTOCOL.md) · [Verification limits](docs/THREAT_MODEL.md) · [Dataset](https://huggingface.co/datasets/swolf616/executable-bench-296)
 
 ## What comes next
 
-Can the model build longer programs, handle unfamiliar wording and answer more requests without accepting more mistakes? See the [research roadmap](docs/ROADMAP.md).
+Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.
+
+[Research roadmap](docs/ROADMAP.md)
 
 ## Build on VectorCompiler
 
