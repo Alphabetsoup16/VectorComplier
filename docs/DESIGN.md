@@ -62,7 +62,7 @@ spacing:
 
 # VectorCompiler
 
-**Let people change something and see what stays the same.** Start with the same 96 readings on Pages and in the README. Mark the six changes above 25. Show how changing a reading affects the result and how choosing a different operation changes the program.
+**Let people change something and see what stays the same.** Sell one more seat. The profit changes. The program stays the same.
 
 Use this guide for GitHub Pages, README figures, social previews and public research illustrations. [SITE.md](SITE.md) covers publishing and checks. The values above describe the default sizes and both palettes. For implementation, edit [site.css](site.css).
 
@@ -74,7 +74,7 @@ A visitor should be able to answer three questions in order.
 2. **What can I keep?** A WebAssembly file. Change an input, run it again, then download the very same file.
 3. **How far does it work?** Show the measured result, the competing approach and one limitation together.
 
-Give the first screen one working example. On wide screens put the explanation on the left and the playground on the right. On a phone, put “Try the demo” before the long explanation and let it jump to the controls. Keep a visible “Prepared examples” note above the fields. The browser runs the file. No model runs in the playground.
+Show one working example. On wide screens put the explanation on the left and the controls on the right. Stack them on phones. Explain which part came from the model and what runs locally.
 
 ## Voice
 
@@ -84,9 +84,8 @@ Write like the person who built it, sitting beside someone trying it for the fir
 | --- | --- |
 | Shared headline | AI that builds programs without writing source code. |
 | Supporting line | The model chooses operations. VectorCompiler turns them directly into runnable WebAssembly with zero source-code tokens. |
-| Invitation | Try the monitor |
-| Explanation | One spike triggers two alerts as the load rises and falls. |
-| Recovery | Enter a whole number from 0 to 10,000. |
+| Invitation | Slide to sell tickets |
+| Explanation | Sell 60 seats and the show breaks even. |
 | Research limit | Longer programs and unfamiliar tasks are still open research questions. |
 
 Use **VectorCompiler** for the project and **execution model** for the idea. Say **zero source-code tokens**. Reading the request, selecting instructions and running the program still take work. Distinguish a prepared example, a recorded run and live inference at the point of use. Reserve “proved” for a named property with a proof. Keep a useful number next to its scope and link to public evidence. Skip superlatives, launch countdowns and “enterprise-ready” language.
@@ -101,11 +100,7 @@ Use **VectorCompiler** for the project and **execution model** for the idea. Say
 
 ### Give the result a familiar shape
 
-For the ticket example, the answer is printed on a mint ticket with two small notches. A striped sun above fine green curves gives it the feel of an admission stub. Within the playground, reserve this illustration for tickets. Use the signal for the README banner and keep the sun on the social card. Other examples use a plain result area. The artwork carries no information and stays hidden from assistive technology.
-
-- Put the number first and the calculation directly beneath it. Leave the right side for the illustration. Hide the artwork when a long total needs the space.
-- Keep the preset beside the question. Let it wrap below the question on phones. Keep the file name, size and download in place as the inputs change.
-- After “Try 12 tickets”, show $74 and explain why the extra four tickets add $24. Provide a reset. Keep this explanation specific to that preset.
+Fill one seat per ticket sold. Show profit or loss in words and dollars on the ticket. Keep all numerical information readable without color or the seating diagram.
 
 ## Type and space
 
@@ -122,20 +117,20 @@ Use system fonts with no external requests. Mirror the three CSS font stacks in 
 | Playground | 20–32 px inset, 16 px on phones, one fine border and a soft shadow |
 | Controls | 44 px minimum target height, 8–12 px corners, 12 px between fields |
 
-Stack the hero below 1040 px. On a phone, keep the three benchmark controls in one row. At 320 px, give labels room to wrap and move actions to the next line. Never shrink the entire page to fit a diagram.
+Stack the hero below 980 px. Keep controls usable at 320 px and avoid horizontal scrolling.
 
 ## The working example
 
-Choose an example, edit a value, read the result and calculation, then inspect or download the file. Make “Try the demo” focus the first field so a keyboard user can start typing immediately. Use one filled blue action per section. Keep secondary links quiet and recognizable. Put disassembly and bytes behind “Inspect the file”.
+Change the sales count, read the result, then compare the two model outputs. Keep one primary download and a quieter Python link.
 
 - Recompute immediately. Keep focus in the control. Announce the result politely. Never animate a count through incorrect values.
 - When input is invalid, clear the old answer and identify the field, unit and allowed range in text. Give a usable local route if WebAssembly cannot start.
 - Keep motion under 200 ms for state changes. Respect reduced motion. Use a visible 3 px focus ring with space around it. Check keyboard operation, 200% zoom and both themes. Aim for 4.5:1 contrast on normal text and 3:1 on control boundaries.
-- Explain the comparison exercise as a search for a case where two rules disagree. A finite search cannot establish general equivalence.
+- Distinguish tests on individual inputs from a proof of a specific property.
 
 ## Carry it across surfaces
 
-**Pages.** Lead with measured program creation time, then one editable example. Put technical details and other examples behind disclosures. Preserve example URLs, including [the ticket example](https://alphabetsoup16.github.io/VectorComplier/#tickets). Use the existing static HTML, CSS and JavaScript.
+**Pages.** Show the working program first, explain the two ways to make it, then give measured results. Keep old bookmarks useful without keeping old demos on the page.
 
 **README.** Use the same PNG as the social card. Put the paired counts and units in accessible text, with a link to the measurements. Keep price examples hypothetical and distinguish new generations from repeated runs.
 
@@ -145,14 +140,8 @@ Choose an example, edit a value, read the result and calculation, then inspect o
 
 ## Design review
 
-| Check | What a visitor should experience |
-| --- | --- |
-| First five seconds | “The model makes a program I can keep.” |
-| First change | The answer changes. The downloadable file stays identical. |
-| First mistake | An invalid amount clears the total. A message explains how to fix it. |
-| First skeptical question | A counterexample shows how two plausible rules can disagree. |
-| First performance claim | A reader can tell structural checks from task success and open the public measurements. |
+A new visitor should understand what the model produced, what the compiler did, and why changing the sales count needs no new inference.
 
 ## Before shipping
 
-Ask a new reader to change the pay rate and explain what ran. They should be able to tell that the file stayed the same and that the page did not call an AI. Check the mark, headline, terminology and color roles across surfaces. Follow the [site checklist](SITE.md), including `./scripts/dev.py check --site`, before publishing.
+Check the mark, headline, terminology and color roles across surfaces. Follow the [site checklist](SITE.md).
