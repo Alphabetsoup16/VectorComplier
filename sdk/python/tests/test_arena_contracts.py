@@ -549,7 +549,66 @@ class ArenaContractsTests(unittest.TestCase):
             clauses=({"kind": "non_decreasing"}, {"kind": "same_multiset_a", "cap": 64}),
         )
 
-        # Buggy sort is caught cheaply by the concrete probe screen before symbolic solving.
+        # Direct bounded queries default to use_probe_screen=False (exact length-bounded check).
+        dot_code = (
+            "def kernel(a, n, b, m):\n"
+            "    acc = 0\n"
+            "    for i in range(min(2, min(n, m))):\n"
+            "        acc += a[i] * b[i]\n"
+            "    return acc\n"
+        )
+        dot_spec, dot_err = parse_python_arena_ir(dot_code, "i32", "scalar", has_second_input=True)
+        self.assertIsNotNone(dot_spec, dot_err)
+        assert dot_spec is not None
+        dot_ctr = ArenaContract(clauses=({"kind": "dot_product_ab"},))
+        self.assertEqual(verify_arena_contract_z3(dot_spec, dot_ctr, max_len=2)["status"], "unsat_bounded")
+        v_dot_probe = verify_arena_contract_z3(
+            dot_spec, dot_ctr, max_len=2, use_probe_screen=True
+        )
+        self.assertEqual(v_dot_probe["status"], "sat")
+        self.assertEqual(v_dot_probe["method"], "concrete_probe_screen")
+        self.assertIsNone(v_dot_probe["fallback_reason"])
+
+        # a[i - 1] vs a[i + (-1)] equivalence under range(2, n) and OOB rejections.
+        sp_sub, e_sub = parse_python_arena_ir(
+            "def kernel(a, n):\n    acc = 0\n    for i in range(2, n):\n        acc += a[i] - a[i - 1]\n    return acc\n",
+            "i32",
+            "scalar",
+            out_elem_type="i32",
+        )
+        sp_neg, e_neg = parse_python_arena_ir(
+            "def kernel(a, n):\n    acc = 0\n    for i in range(2, n):\n        acc += a[i] - a[i + (-1)]\n    return acc\n",
+            "i32",
+            "scalar",
+            out_elem_type="i32",
+        )
+        self.assertIsNotNone(sp_sub, e_sub)
+        self.assertIsNotNone(sp_neg, e_neg)
+        assert sp_sub is not None and sp_neg is not None
+        for arr in ([], [5], [5, 9], [1, 4, 10], [-3, 7, 2, 15, 0]):
+            self.assertEqual(
+                eval_arena_micro_ir_exact(sp_sub, arr, 0)[0],
+                eval_arena_micro_ir_exact(sp_neg, arr, 0)[0],
+            )
+        sp_oob0, e_oob0 = parse_python_arena_ir(
+            "def kernel(a, n):\n    acc = 0\n    for i in range(0, n):\n        acc += a[i - 1]\n    return acc\n",
+            "i32",
+            "scalar",
+            out_elem_type="i32",
+        )
+        self.assertIsNone(sp_oob0)
+        self.assertIn("a_i_minus_1_oob", e_oob0)
+        sp_oob_m, e_oob_m = parse_python_arena_ir(
+            "def kernel(a, n, b, m):\n    acc = 0\n    for i in range(2, m):\n        acc += a[i - 1]\n    return acc\n",
+            "i32",
+            "scalar",
+            out_elem_type="i32",
+            has_second_input=True,
+        )
+        self.assertIsNone(sp_oob_m)
+        self.assertIn("a_i_minus_1_oob", e_oob_m)
+
+        # Buggy sort is caught cheaply when opting in to the concrete probe screen.
         v_bad = verify_arena_contract_z3(bad_sort, contract, max_len=2, use_probe_screen=True)
         self.assertEqual(v_bad["status"], "sat")
         self.assertEqual(v_bad["method"], "concrete_probe_screen")

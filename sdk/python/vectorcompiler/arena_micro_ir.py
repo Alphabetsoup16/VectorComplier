@@ -741,6 +741,7 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
                 if isinstance(p.start_expr, int) and not isinstance(p.start_expr, bool)
                 else (0 if p.start_expr is not None else p.start)
             )
+            bound_is_n = p.bound_expr is None or p.bound_expr == "n"
             eff_end_off = 0 if p.bound_expr is not None else p.end_offset
             ok_b, er_b = _chk_stmts(
                 p.body,
@@ -748,7 +749,7 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
                 in_loop=True,
                 in_inner=False,
                 cur_env=env,
-                start=eff_start,
+                start=eff_start if bound_is_n else 0,
                 end_off=eff_end_off,
             )
             if not ok_b:
